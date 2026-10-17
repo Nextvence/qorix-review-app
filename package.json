@@ -1,5 +1,5 @@
 {
-  "name": "easy-review",
+  "name": "qorix-review",
   "private": true,
   "scripts": {
     "build": "react-router build",

@@ -51,7 +51,7 @@ export default function EmailReply({ outgoingRequestEmail, brandSettings }) {
 
           {brandSettings.isShowFooterBadge && (
             <p class="qr-footer-powered">
-              Powered by <span class="qr-brand-highlight">Easy</span>
+              Powered by <span class="qr-brand-highlight">Qorix Product Reviews App</span>
             </p>
           )}
         </div>
