@@ -1,7 +1,7 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
 client_id = "1fd61c4448a3e740e2e1b9bc99b9db0d"
-name = "Easy Product Reviews"
+name = "Qorix Product Reviews App"
 application_url = "https://qorix-review.nextvence.com"
 embedded = true
 
@@ -55,3 +55,7 @@ redirect_urls = [ "https://qorix-review.nextvence.com/api/auth" ]
 url = "/api"
 subpath = "qorix-review"
 prefix = "apps"
+
+[network_access]
+allowed_navigation_hosts = []
+allowed_sources = ["https://s3.zenex.cloud"]
