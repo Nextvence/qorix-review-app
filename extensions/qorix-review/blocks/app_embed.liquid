@@ -35,6 +35,16 @@
   <script>
     window.__QORIX_APP_EMBED_ENABLED__ = true;
     document.documentElement.classList.add('qorix-embed-active');
+    {% if request.page_type == 'collection' %}
+      window.__QORIX_COLLECTION_RATINGS__ = {
+        {% for item in collection.products %}
+          "{{ item.id }}": {
+            averageRating: {{ item.metafields.reviews.rating.value.rating | default: 0 | json }},
+            totalReviews: {{ item.metafields.reviews.rating_count.value | default: 0 | json }}
+          }{% unless forloop.last %},{% endunless %}
+        {% endfor %}
+      };
+    {% endif %}
   </script>
   <style>
     html.qorix-embed-active [data-qorix-widget] {
