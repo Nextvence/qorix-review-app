@@ -1,3 +1,21 @@
+const qorixCardRequests = new Map();
+
+function fetchQorixCardRating(productId) {
+  if (!qorixCardRequests.has(productId)) {
+    const request = fetch(`/apps/qorix-review/single-review/${productId}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((result) =>
+        result?.ok && String(result.data?.productId) === productId
+          ? result.data
+          : null,
+      )
+      .catch(() => null)
+      .finally(() => qorixCardRequests.delete(productId));
+    qorixCardRequests.set(productId, request);
+  }
+  return qorixCardRequests.get(productId);
+}
+
 class TrustBar {
   constructor({ productId, averageRating, totalReviews }) {
     this.productId = productId;
@@ -7,6 +25,53 @@ class TrustBar {
       .toString(36)
       .slice(2)}`;
 
+    this.trustBarWidget = productId ? this.htmlRender() : "";
+  }
+
+  init() {
+    // Older snippets can receive a blank product or the main product on a
+    // recommendations grid. The closest product card owns this rating.
+    const card = this.$el.closest(
+      this.productId
+        ? "product-card[data-product-id], .product-grid__item[data-product-id], .card-wrapper[data-product-id]"
+        : "[data-product-id]",
+    );
+    const cardId = card?.dataset.productId;
+    if (!/^[1-9]\d*$/.test(cardId) || String(this.productId) === cardId) return;
+
+    this.productId = cardId;
+    this.trustBarWidget = "";
+    const rating = window.__QORIX_COLLECTION_RATINGS__?.[cardId];
+    if (rating) {
+      this.showCardRating(rating);
+      return;
+    }
+
+    // Later pages and dynamically inserted cards may be outside the Liquid loop.
+    const load = async () => {
+      const result = await fetchQorixCardRating(cardId);
+      if (result && card.dataset.productId === cardId)
+        this.showCardRating(result);
+    };
+    if (!window.IntersectionObserver) return load();
+    this.observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        this.observer.disconnect();
+        load();
+      },
+      { rootMargin: "200px" },
+    );
+    this.observer.observe(card);
+  }
+
+  destroy() {
+    this.observer?.disconnect();
+  }
+
+  showCardRating({ averageRating, totalReviews }) {
+    this.averageRating = Number(Number(averageRating).toFixed(1));
+    this.totalReviews = Number(totalReviews);
     this.trustBarWidget = this.htmlRender();
   }
 

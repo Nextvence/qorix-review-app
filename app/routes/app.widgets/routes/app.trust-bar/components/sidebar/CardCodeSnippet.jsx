@@ -1,17 +1,17 @@
 import { useState } from "react";
+import PropTypes from "prop-types";
 import CustomSection from "../../../../../../components/essentials/CustomSection";
-import Text from "../../../../../../components/essentials/elements/Text";
-import ArrowUpRight from "../icons/ArroUpRight";
 import AdvancedCSS from "../../../../components/elements/AdvanceCSS";
 
-const SNIPPET_CODE = `<div
+const SNIPPET_CODE = `{% assign qorix_card_product = card_product | default: closest.product | default: product %}
+<div
   data-qorix-widget
   class="qorix-inline-widget mobile-display-none"
   x-data="
     TrustBar({
-      productId: {{ product.id | json }},
-      averageRating: {{ product.metafields.reviews.rating.value | default: 0 }},
-      totalReviews: {{ product.metafields.reviews.rating_count.value | default: 0 }}
+      productId: {{ qorix_card_product.id | default: 0 | json }},
+      averageRating: {{ qorix_card_product.metafields.reviews.rating.value.rating | default: 0 | json }},
+      totalReviews: {{ qorix_card_product.metafields.reviews.rating_count.value | default: 0 | json }}
     })
   "
   x-html="trustBarWidget"
@@ -73,25 +73,14 @@ export default function CardCodeSnippet({ customCss, handleCssChange }) {
               you want ratings to appear
             </s-list-item>
           </s-ordered-list>
-
-          {/* <Text
-            as="a"
-            href="//qorix-currency-docs.softvenceomega.com"
-            target="_blank"
-            style={{
-              textDecoration: "none",
-              fontSize: "15px",
-              display: "flex",
-              alignItems: "center",
-              gap: "5px",
-            }}
-            color="#108848"
-          >
-            Read full installation guide <ArrowUpRight />
-          </Text> */}
         </s-grid>
       </CustomSection>
       <AdvancedCSS css={customCss} setCss={handleCssChange} />
     </CustomSection>
   );
 }
+
+CardCodeSnippet.propTypes = {
+  customCss: PropTypes.string,
+  handleCssChange: PropTypes.func,
+};
