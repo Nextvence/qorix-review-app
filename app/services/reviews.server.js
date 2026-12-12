@@ -1,6 +1,9 @@
 import prisma from "../db.server.js";
 import { deleteFile } from "../lib/s3/deleteFile.js";
 import { invalidateReviewCache } from "../lib/redis/reviewCache.js";
+import { getProductByHandle } from "../utils/getProduct.js";
+import { getProductIdVariants } from "../utils/shopifyGid.js";
+import { updateProductReviewDefineMetafields } from "../utils/updateProductReviewDefineMetafields.js";
 
 /** @param {{ reviewId: string, status: string, storeId: string }} input */
 export async function updateReviewStatus({ reviewId, status, storeId }) {
@@ -15,6 +18,61 @@ export async function updateReviewStatus({ reviewId, status, storeId }) {
   await invalidateReviewCache(storeId);
 
   return updated;
+}
+
+/** @param {{ reviewIds: string[], status: "PUBLISHED" | "ARCHIVE", storeId: string }} input */
+export async function updateReviewStatuses({ reviewIds, status, storeId }) {
+  const updated = await prisma.review.updateManyAndReturn({
+    where: {
+      storeId,
+      id: { in: reviewIds },
+      status: status === "ARCHIVE" ? "PUBLISHED" : { not: "PUBLISHED" },
+    },
+    data: { status },
+    select: { productId: true, productHandle: true },
+  });
+
+  if (updated.length > 0) await invalidateReviewCache(storeId);
+  return updated;
+}
+
+export async function syncReviewProductRatings(admin, storeId, reviews) {
+  const productIds = new Set();
+  const legacyHandles = new Set();
+  let synced = true;
+
+  for (const review of reviews) {
+    const [productId] = getProductIdVariants(review.productId);
+    if (productId) productIds.add(productId);
+    else if (!review.productId && review.productHandle) {
+      legacyHandles.add(review.productHandle);
+    }
+  }
+
+  for (const handle of legacyHandles) {
+    try {
+      const product = await getProductByHandle(admin, handle);
+      const [productId] = getProductIdVariants(product?.id);
+      if (productId) productIds.add(productId);
+    } catch (error) {
+      synced = false;
+      console.error(
+        "Failed to resolve the review product for rating sync",
+        error,
+      );
+    }
+  }
+
+  for (const productId of productIds) {
+    try {
+      await updateProductReviewDefineMetafields(admin, productId, storeId);
+    } catch (error) {
+      synced = false;
+      console.error("Failed to sync product ratings after moderation", error);
+    }
+  }
+
+  return synced;
 }
 
 /** @param {{ reviewId: string, createdAt: string | Date, storeId: string }} input */

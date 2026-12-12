@@ -177,6 +177,7 @@ function validateImportRows(headerRow, dataRows) {
     }
 
     validRows.push({
+      rowNumber: rowNum,
       productTitle: get("productTitle") || null,
       productHandle: get("productHandle") || null,
       productId: get("productId") || null,
@@ -231,7 +232,7 @@ export default function ImportReviewsModal({ fetcher }) {
       [
         '"Gift Card"',
         '"gift-card"',
-        '"gid://shopify/Product/123"',
+        '""',
         '"John Doe"',
         '"john@example.com"',
         '"01700000000"',
@@ -248,7 +249,7 @@ export default function ImportReviewsModal({ fetcher }) {
       [
         '"The Collection Snowboard"',
         '"the-collection-snowboard"',
-        '"gid://shopify/Product/456"',
+        '""',
         '"Jane Smith"',
         '"jane@example.com"',
         '""',
@@ -364,7 +365,8 @@ export default function ImportReviewsModal({ fetcher }) {
       <s-stack gap="base">
         <s-text>
           Upload a CSV file to import reviews. You can download the example CSV
-          or use any exported reviews CSV. Image/video attachment links &#x20;
+          or use any exported reviews CSV. For product reviews, enter a product
+          ID or handle from this store. Image/video attachment links &#x20;
           <b>
             (separated by <code>|</code>)
           </b>{" "}

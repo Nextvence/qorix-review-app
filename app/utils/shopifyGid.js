@@ -23,3 +23,13 @@ export function normalizeShopifyId(value) {
   if (value === null || value === undefined || value === "") return "";
   return String(value).split("/").pop();
 }
+
+/** @param {string | number | null | undefined} productId */
+export function getProductIdVariants(productId) {
+  const value = String(productId ?? "").trim();
+  const numericId = normalizeShopifyId(value);
+  if (!/^[1-9]\d*$/.test(numericId)) return [];
+
+  const gid = toProductGid(numericId);
+  return value === numericId || value === gid ? [numericId, gid] : [];
+}

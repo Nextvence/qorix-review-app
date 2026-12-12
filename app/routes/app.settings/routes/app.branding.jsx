@@ -102,7 +102,7 @@ export default function Branding() {
   const fetcher = useFetcher();
   useAdminFetcherToast(fetcher);
   const data = storeSettings.emailSettings;
-  console.log("routes/app.settings", data);
+  // console.log("routes/app.settings", data);
 
   const [brandSettings, setBrandSettings] = useState(
     storeSettings.brandingSettings ?? DEFAULT_BRANDING,
