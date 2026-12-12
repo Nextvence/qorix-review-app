@@ -17,7 +17,9 @@ import { adminErrorResponse } from "../../../utils/adminError.server";
 import { useAdminFetcherToast } from "../../../utils/useAdminFetcherToast";
 import {
   deleteReviewWithAttachments,
+  syncReviewProductRatings,
   updateReviewStatus,
+  updateReviewStatuses,
   updateReviewCreatedAt,
 } from "../../../services/reviews.server.js";
 import { sendEmail } from "../../../utils/sendEmail";
@@ -25,10 +27,12 @@ import { buildReplyEmailData } from "../../../services/emailPayload.server.js";
 import { invalidateReviewCache } from "../../../lib/redis/reviewCache.js";
 import { usePagination } from "../../../hooks/usePagination.js";
 import { updateProductReviewDefineMetafields } from "../../../utils/updateProductReviewDefineMetafields";
-import { authenticate } from "../../../shopify.server";
+import { getProductIdVariants } from "../../../utils/shopifyGid.js";
+import { resolveReviewImportProducts } from "../../../services/reviewImport.server.js";
 import ImportReviewsModal from "../components/ImportReviewsModal";
 import checkPricingPlan from "../../../utils/checkPricingPlan";
-const REVIEWS_PER_PAGE = 8;
+const REVIEW_PAGE_SIZES = [10, 20, 50, 100, 200];
+const REVIEW_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function formatExportValue(value) {
   if (value === null || value === undefined) {
@@ -134,7 +138,8 @@ async function getFilteredReviews(storeId, search, rating, productId) {
   }
 
   if (productId !== "all") {
-    where.productId = productId;
+    const variants = getProductIdVariants(productId);
+    where.productId = { in: variants.length ? variants : [productId] };
   }
 
   return await prisma.review.findMany({
@@ -148,8 +153,7 @@ async function getFilteredReviews(storeId, search, rating, productId) {
 
 export async function action({ request }) {
   try {
-    const { admin } = await authenticate.admin(request);
-    const { storeData } = await requireAdminContext(request);
+    const { admin, storeData } = await requireAdminContext(request);
     const method = request.method.toUpperCase();
 
     switch (method) {
@@ -187,7 +191,12 @@ export async function action({ request }) {
             return { ok: false, message: "No valid rows to import" };
           }
 
-          let importedCount = 0;
+          const { products, message } = await resolveReviewImportProducts(
+            admin,
+            importData,
+          );
+          if (!products) return { ok: false, message };
+
           const productIdsToUpdate = new Set();
           const validStatuses = [
             "PENDING",
@@ -198,7 +207,7 @@ export async function action({ request }) {
           ];
           const validSources = ["DEMO", "REQUEST_EMAIL", "PRODUCT_PAGE"];
 
-          for (const row of importData) {
+          const creates = importData.map((row, index) => {
             const rawStatus = String(row.status || "").toUpperCase();
             const status = validStatuses.includes(rawStatus)
               ? rawStatus
@@ -215,11 +224,7 @@ export async function action({ request }) {
             /** @type {any} */
             const reviewData = {
               storeId: storeData.id,
-              productTitle: row.productTitle ? String(row.productTitle) : null,
-              productHandle: row.productHandle
-                ? String(row.productHandle)
-                : null,
-              productId: row.productId ? String(row.productId) : null,
+              ...products[index],
               reviewerName: row.reviewerName ? String(row.reviewerName) : null,
               reviewerEmail: row.reviewerEmail
                 ? String(row.reviewerEmail)
@@ -264,25 +269,17 @@ export async function action({ request }) {
               };
             }
 
-            const createdReview = await prisma.review.create({
-              data: reviewData,
-            });
-
             if (row.reply) {
-              await prisma.reply.create({
-                data: {
-                  reviewId: createdReview.id,
-                  body: String(row.reply),
-                },
-              });
+              reviewData.reply = { create: { body: String(row.reply) } };
             }
 
-            if (createdReview.productId) {
-              productIdsToUpdate.add(createdReview.productId);
+            if (reviewData.productId) {
+              productIdsToUpdate.add(reviewData.productId);
             }
 
-            importedCount++;
-          }
+            return prisma.review.create({ data: reviewData });
+          });
+          const imported = await prisma.$transaction(creates);
 
           // Invalidate review cache for this store
           await invalidateReviewCache(storeData.id);
@@ -309,7 +306,7 @@ export async function action({ request }) {
           return {
             reviews,
             ok: true,
-            message: `${importedCount} review${importedCount === 1 ? "" : "s"} imported successfully`,
+            message: `${imported.length} review${imported.length === 1 ? "" : "s"} imported successfully`,
           };
         }
 
@@ -357,14 +354,43 @@ export async function action({ request }) {
           };
         }
 
-        if (reviewId && status) {
-          await updateReviewStatus({
+        const isBulkStatusUpdate = actionType === "BULK_UPDATE_STATUS";
+        let updatedReviews = [];
+
+        if (isBulkStatusUpdate) {
+          if (status !== "PUBLISHED" && status !== "ARCHIVE") {
+            return { ok: false, message: "Choose Publish or Unpublish." };
+          }
+
+          const reviewIds = [...new Set(formData.getAll("reviewIds"))];
+          if (
+            reviewIds.length === 0 ||
+            reviewIds.some(
+              (id) => typeof id !== "string" || !REVIEW_ID_PATTERN.test(id),
+            )
+          ) {
+            return { ok: false, message: "Select valid reviews to update." };
+          }
+
+          updatedReviews = await updateReviewStatuses({
+            reviewIds,
+            status,
+            storeId: storeData.id,
+          });
+        } else if (reviewId && status) {
+          const updatedReview = await updateReviewStatus({
             reviewId: String(reviewId),
             status: String(status),
             storeId: storeData.id,
           });
+          updatedReviews = [updatedReview];
         }
 
+        const ratingsSynced = await syncReviewProductRatings(
+          admin,
+          storeData.id,
+          updatedReviews,
+        );
         const search = formData.get("search") || "";
         const rating = formData.get("rating") || "all";
         const productId = formData.get("productId") || "all";
@@ -376,12 +402,21 @@ export async function action({ request }) {
         );
 
         let message = "Review status updated successfully";
-        if (status === "ARCHIVE") {
+        if (isBulkStatusUpdate) {
+          const count = updatedReviews.length;
+          const verb = status === "PUBLISHED" ? "published" : "unpublished";
+          message = count
+            ? `${count} ${count === 1 ? "review" : "reviews"} ${verb} successfully`
+            : "No selected reviews changed status";
+        } else if (status === "ARCHIVE") {
           message = "Review unpublished successfully";
         } else if (status === "PUBLISHED") {
           message = "Review published successfully";
         }
 
+        if (!ratingsSynced) {
+          message += ". Some storefront rating counts could not be refreshed.";
+        }
         return { reviews, ok: true, message };
       }
       case "DELETE": {
@@ -466,7 +501,7 @@ export async function action({ request }) {
               reply: true,
             },
           });
-          console.log(updatedReview);
+          // console.log(updatedReview);
 
           const storeSettings = await prisma.storeSettings.findUnique({
             where: { storeId: storeData.id },
@@ -513,7 +548,7 @@ export async function action({ request }) {
 
 export default function Reviews() {
   const { planState } = useRouteLoaderData("routes/app") || {};
-  console.log(planState);
+  // console.log(planState);
   // Start----Default CSR loading state checking for navigation
   const navigation = useNavigation();
   const loading = navigation.state === "loading";
@@ -536,6 +571,7 @@ export default function Reviews() {
   const [selectedRating, setSelectedRating] = useState("all");
   const [selectedProduct, setSelectedProduct] = useState("all");
   const [sortOrder, setSortOrder] = useState("newest"); // "newest" or "oldest"
+  const [reviewsPerPage, setReviewsPerPage] = useState(REVIEW_PAGE_SIZES[0]);
   const [selectedReviewIds, setSelectedReviewIds] = useState([]);
   const searchTimeoutRef = useRef(null);
 
@@ -571,10 +607,12 @@ export default function Reviews() {
   const uniqueProducts = [];
   const seenProductIds = new Set();
   reviews.forEach((review) => {
-    if (review.productId && !seenProductIds.has(review.productId)) {
-      seenProductIds.add(review.productId);
+    const [numericId] = getProductIdVariants(review.productId);
+    const productId = numericId ?? review.productId;
+    if (productId && !seenProductIds.has(productId)) {
+      seenProductIds.add(productId);
       uniqueProducts.push({
-        id: review.productId,
+        id: productId,
         title: review.productTitle || "Unknown Product",
       });
     }
@@ -646,7 +684,36 @@ export default function Reviews() {
     endIndex: pageEndIndex,
     totalItems: totalReviews,
     totalPages,
-  } = usePagination(sortedReviews, REVIEWS_PER_PAGE);
+  } = usePagination(sortedReviews, reviewsPerPage);
+  const pageReviewIds = paginatedReviews.map((review) => review.id);
+  const selectedIds = new Set(selectedReviewIds);
+  const canPublishSelected = reviews.some(
+    (review) => selectedIds.has(review.id) && review.status !== "PUBLISHED",
+  );
+  const canUnpublishSelected = reviews.some(
+    (review) => selectedIds.has(review.id) && review.status === "PUBLISHED",
+  );
+  const selectedOnPage = pageReviewIds.filter((id) =>
+    selectedIds.has(id),
+  ).length;
+  const allOnPageSelected =
+    pageReviewIds.length > 0 && selectedOnPage === pageReviewIds.length;
+
+  const handlePageSizeChange = (value) => {
+    const pageSize = Number(value);
+    if (!REVIEW_PAGE_SIZES.includes(pageSize)) return;
+    setReviewsPerPage(pageSize);
+    setCurrentPage(1);
+  };
+
+  const handleSelectPage = () => {
+    const pageIds = new Set(pageReviewIds);
+    setSelectedReviewIds((previous) =>
+      allOnPageSelected
+        ? previous.filter((id) => !pageIds.has(id))
+        : [...new Set([...previous, ...pageIds])],
+    );
+  };
   const visiblePages = [];
   if (safeCurrentPage - 1 >= 1) {
     visiblePages.push(safeCurrentPage - 1);
@@ -742,6 +809,18 @@ export default function Reviews() {
         ? prev.filter((id) => id !== reviewId)
         : [...prev, reviewId],
     );
+  };
+
+  const handleBulkStatusUpdate = (status) => {
+    const formData = new FormData();
+    formData.set("actionType", "BULK_UPDATE_STATUS");
+    formData.set("status", status);
+    formData.set("search", searchQuery);
+    formData.set("rating", selectedRating);
+    formData.set("productId", selectedProduct);
+    for (const id of selectedReviewIds) formData.append("reviewIds", id);
+
+    fetcher.submit(formData, { method: "PATCH" });
   };
 
   const handleBulkDelete = () => {
@@ -1043,8 +1122,16 @@ export default function Reviews() {
         {/* Start----Page main content */}
         <s-section>
           {/* Start----Page main content header */}
-          <s-grid gridTemplateColumns="1fr auto" gap="base" alignItems="center">
-            <s-grid gridTemplateColumns="242px 109px 120px" gap="base">
+          <s-stack
+            direction="inline"
+            justifyContent="space-between"
+            alignItems="center"
+            gap="base"
+          >
+            <s-grid
+              gridTemplateColumns="minmax(0, 242px) 109px 120px"
+              gap="base"
+            >
               {/* Start----Search field */}
               <s-search-field
                 placeholder="Search by name or product"
@@ -1079,18 +1166,23 @@ export default function Reviews() {
               </s-select>
               {/* End----Filter options by product */}
             </s-grid>
-            <s-stack direction="inline" gap="base">
-              {selectedReviewIds.length > 0 && (
-                <s-button
-                  icon="delete"
-                  tone="critical"
-                  commandFor="delete-modal"
-                  command="--show"
+            <s-stack direction="inline" alignItems="center" gap="small">
+              <div style={{ inlineSize: "120px" }}>
+                <s-select
+                  label="Reviews per page"
+                  labelAccessibilityVisibility="exclusive"
+                  value={String(reviewsPerPage)}
+                  onChange={(event) =>
+                    handlePageSizeChange(event.currentTarget.value)
+                  }
                 >
-                  Delete ({selectedReviewIds.length})
-                </s-button>
-              )}
-              {/* Start----Sort button */}
+                  {REVIEW_PAGE_SIZES?.map((size) => (
+                    <s-option key={size} value={String(size)}>
+                      {size} per page
+                    </s-option>
+                  ))}
+                </s-select>
+              </div>
               <s-press-button
                 pressed={sortOrder === "oldest"}
                 icon="select"
@@ -1098,14 +1190,75 @@ export default function Reviews() {
               >
                 {sortOrder === "newest" ? "Newest first" : "Oldest first"}
               </s-press-button>
-              {/* End----Sort button */}
             </s-stack>
-          </s-grid>
+          </s-stack>
           {/* End----Page main content header */}
 
           {/* Start----Reviews list */}
-          <CustomSection margin="35px 0 0">
+          <CustomSection margin="16px 0 0">
             <s-stack>
+              {(paginatedReviews.length > 0 ||
+                selectedReviewIds.length > 0) && (
+                <s-stack
+                  direction="inline"
+                  justifyContent={
+                    paginatedReviews.length > 0 ? "space-between" : "end"
+                  }
+                  alignItems="center"
+                  gap="small"
+                  paddingBlockEnd="base"
+                >
+                  {paginatedReviews.length > 0 && (
+                    <s-checkbox
+                      label="Select all on this page"
+                      checked={allOnPageSelected || undefined}
+                      indeterminate={
+                        (selectedOnPage > 0 && !allOnPageSelected) || undefined
+                      }
+                      onChange={handleSelectPage}
+                    />
+                  )}
+                  {selectedReviewIds.length > 0 && (
+                    <s-stack
+                      direction="inline"
+                      justifyContent="end"
+                      gap="small"
+                    >
+                      <s-button
+                        icon="arrow-up"
+                        disabled={
+                          !canPublishSelected ||
+                          fetcher.state !== "idle" ||
+                          undefined
+                        }
+                        onClick={() => handleBulkStatusUpdate("PUBLISHED")}
+                      >
+                        Re-Publish
+                      </s-button>
+                      <s-button
+                        icon="arrow-down"
+                        disabled={
+                          !canUnpublishSelected ||
+                          fetcher.state !== "idle" ||
+                          undefined
+                        }
+                        onClick={() => handleBulkStatusUpdate("ARCHIVE")}
+                      >
+                        Unpublish
+                      </s-button>
+                      <s-button
+                        icon="delete"
+                        tone="critical"
+                        commandFor="delete-modal"
+                        command="--show"
+                        disabled={fetcher.state !== "idle" || undefined}
+                      >
+                        Delete ({selectedReviewIds.length})
+                      </s-button>
+                    </s-stack>
+                  )}
+                </s-stack>
+              )}
               {totalReviews === 0 ? (
                 <s-stack alignItems="center">
                   <s-text>No {activeTab} reviews found</s-text>
@@ -1115,7 +1268,8 @@ export default function Reviews() {
                   <div key={review.id}>
                     <s-grid gridTemplateColumns="auto 1fr" gap="base">
                       <s-checkbox
-                        checked={selectedReviewIds.includes(review.id)}
+                        accessibilityLabel={`Select review by ${review.reviewerName || "Anonymous"}`}
+                        checked={selectedIds.has(review.id) || undefined}
                         onChange={() => handleSelectReview(review.id)}
                       />
                       <ReviewItem
@@ -1140,9 +1294,11 @@ export default function Reviews() {
           {/* End----Reviews list */}
 
           {/* Start----Reviews pagination */}
-          <s-grid
-            gridTemplateColumns="auto 1fr"
+          <s-stack
+            direction="inline"
+            justifyContent="space-between"
             alignItems="center"
+            gap="base"
             paddingBlock="large-300 small"
           >
             <s-paragraph>
@@ -1203,7 +1359,7 @@ export default function Reviews() {
                 </div>
               </s-button>
             </s-stack>
-          </s-grid>
+          </s-stack>
           {/* End----Reviews pagination */}
         </s-section>
         {/* End----Page main content */}

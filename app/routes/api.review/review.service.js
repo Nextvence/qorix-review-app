@@ -13,7 +13,11 @@ import { sendResponse } from "../../utils/sendResponse";
 import { buildSmtpConfig } from "../../services/emailPayload.server.js";
 import { addJobInQueue, reviewQueue } from "../../lib/bullmq/bullmq.queue";
 import { getOrderReviewTarget } from "../../services/orders.server.js";
-import { normalizeShopifyId } from "../../utils/shopifyGid.js";
+import { getPublishedProductReviewWhere } from "../../services/productReviews.server.js";
+import {
+  getProductIdVariants,
+  normalizeShopifyId,
+} from "../../utils/shopifyGid.js";
 import { getShopifyActivePlan } from "../../utils/pricingPlan.server";
 
 const MAX_REVIEWER_NAME_LENGTH = 20;
@@ -560,7 +564,9 @@ async function getReview(request, session, admin) {
       }
     }
     // ── Redis cache-aside ──────────────────────────────────────────
-    const cacheKey = `reviews:${id}:${productId || "all"}:${page}:${limit}:${sort}:${filterMinStar}:${filterRating}`;
+    const [numericId] = getProductIdVariants(productId);
+    const cacheProduct = productId ? numericId || "invalid" : "all";
+    const cacheKey = `reviews:${id}:${cacheProduct}:v2:${page}:${limit}:${sort}:${filterMinStar}:${filterRating}`;
     const cached = await getCache(cacheKey);
 
     if (cached) {
@@ -604,11 +610,7 @@ async function getReview(request, session, admin) {
     // ── End cache check ──────────────────────────────────────────
 
     // Base where — unfiltered, used for ratingCounts and allAttachments
-    const baseWhere = {
-      storeId: id,
-      status: "PUBLISHED",
-      ...(productId ? { productId } : {}),
-    };
+    const baseWhere = await getPublishedProductReviewWhere(admin, id, productId);
 
     // Base query
     const query = {

@@ -218,7 +218,7 @@ export default function Index() {
   const fetcher = useFetcher();
   useAdminFetcherToast(fetcher);
   const { planState } = useRouteLoaderData("routes/app") || {};
-  console.log("App root planState:", planState);
+  // console.log("App root planState:", planState);
   const {
     reviews,
     pendingOrders,

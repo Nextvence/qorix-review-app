@@ -1,4 +1,5 @@
 import { connection } from "./redis.js";
+import { getProductIdVariants } from "../../utils/shopifyGid.js";
 
 const DEFAULT_TTL = 300; // 5 minutes
 
@@ -22,9 +23,9 @@ export async function setCache(key, data, ttl = DEFAULT_TTL) {
 }
 
 export async function invalidateReviewCache(storeId, productId) {
-  // If productId is provided, invalidate both product-specific and storewide ('all') caches
-  const patterns = productId
-    ? [`reviews:${storeId}:${productId}:*`, `reviews:${storeId}:all:*`]
+  const productIds = getProductIdVariants(productId);
+  const patterns = productIds.length
+    ? [...productIds, "all"].map((id) => `reviews:${storeId}:${id}:*`)
     : [`reviews:${storeId}:*`];
 
   try {

@@ -1,5 +1,6 @@
 import prisma from "../db.server";
-import { toProductGid } from "./shopifyGid.js";
+import { getPublishedProductReviewWhere } from "../services/productReviews.server.js";
+import { getProductIdVariants } from "./shopifyGid.js";
 
 function isOwnerMissingError(error) {
   if (!error) return false;
@@ -52,7 +53,7 @@ export async function updateProductReviewDefineMetafields(
   if (!storeId) throw new Error("storeId is required");
 
   try {
-    const productGid = toProductGid(productId);
+    const [, productGid] = getProductIdVariants(productId);
     if (!productGid) {
       return {
         ok: true,
@@ -62,11 +63,7 @@ export async function updateProductReviewDefineMetafields(
     }
 
     const reviews = await prisma.review.findMany({
-      where: {
-        storeId,
-        productId: String(productId),
-        status: "PUBLISHED",
-      },
+      where: await getPublishedProductReviewWhere(admin, storeId, productId),
       select: {
         rating: true,
       },
