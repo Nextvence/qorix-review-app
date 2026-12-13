@@ -242,7 +242,7 @@ export default function Index(VALUES = {}) {
   const isInstalled = loaderData?.isInstalled;
   const actionData = useActionData();
 
-  console.log("[Quick Review::Action Data]: ", actionData);
+  // console.log("[Quick Review::Action Data]: ", actionData);
 
   const COLOR_PICKERS_ELEMENTS = [
     {

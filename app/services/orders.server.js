@@ -62,13 +62,30 @@ function getReviewCheckStatus({ currentStatus, products, nextStatus }) {
   return nextStatus;
 }
 
+function mergeLineItemsByProduct(products) {
+  /** @type {Map<string, Record<string, any>>} */
+  const byProductId = new Map();
+  for (const product of products) {
+    const key = String(product.productId);
+    const existing = byProductId.get(key);
+    if (existing) {
+      existing.quantity = (existing.quantity ?? 0) + (product.quantity ?? 0);
+    } else {
+      byProductId.set(key, { ...product });
+    }
+  }
+  return [...byProductId.values()];
+}
+
 async function replaceOrderLineItems(tx, orderDbId, products) {
   await tx.orderLineItem.deleteMany({ where: { orderId: orderDbId } });
-  const persistableProducts = products.filter(
-    (product) =>
-      product.productId !== null &&
-      product.productId !== undefined &&
-      product.productId !== "",
+  const persistableProducts = mergeLineItemsByProduct(
+    products.filter(
+      (product) =>
+        product.productId !== null &&
+        product.productId !== undefined &&
+        product.productId !== "",
+    ),
   );
   if (persistableProducts.length === 0) return;
 
@@ -92,6 +109,7 @@ export async function upsertOrderWithLineItems(
     storeId,
     reviewCheckStatus = "PENDING",
     requestType = "AUTOMATIC",
+    redisBullmqJobId = undefined,
   },
   retries = 3,
 ) {
@@ -107,7 +125,7 @@ export async function upsertOrderWithLineItems(
   const orderFields = {
     orderId: formattedOrder.orderId,
     fulfillmentStatus: formattedOrder.fulfillmentStatus ?? "unfulfilled",
-    paymentStatus: formattedOrder.status,
+    paymentStatus: formattedOrder.status ?? "",
     userEmail: formattedOrder.email,
     reviewCheckStatus: getReviewCheckStatus({
       currentStatus: existingOrder?.reviewCheckStatus,
@@ -117,6 +135,7 @@ export async function upsertOrderWithLineItems(
     requestType,
     totalPrice: formattedOrder.totalPrice,
     currency: formattedOrder.currency,
+    ...(redisBullmqJobId !== undefined ? { redisBullmqJobId } : {}),
   };
 
   try {
@@ -139,7 +158,13 @@ export async function upsertOrderWithLineItems(
     if (error.code === "P2002" && retries > 0) {
       console.warn("Race condition in upsertOrderWithLineItems, retrying...");
       return upsertOrderWithLineItems(
-        { formattedOrder, storeId, reviewCheckStatus, requestType },
+        {
+          formattedOrder,
+          storeId,
+          reviewCheckStatus,
+          requestType,
+          redisBullmqJobId,
+        },
         retries - 1,
       );
     }

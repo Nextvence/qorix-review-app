@@ -12,7 +12,7 @@ export default function ReviewHubWidget({ settings, activeDevice }) {
   // filterSorting: "Filter & sorting both",
   // reviewsPerPage: "9 reviews",
   // reviewStats: "Show review count & verified badge",
-console.log("settings",settings)
+// console.log("settings",settings)
   const {
     showStarDistribution,
     showReviewerName,

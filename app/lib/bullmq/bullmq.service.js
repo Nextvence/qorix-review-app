@@ -3,6 +3,7 @@ import prisma from "../../db.server";
 import { setAppMetafield } from "../../utils/appMetafields.server";
 import { unauthenticated } from "../../shopify.server";
 import { markOrderProductReviewed } from "../../services/orders.server.js";
+import { processOrderWebhook } from "../../services/orderWebhooks.server.js";
 import { updateProductReviewDefineMetafields } from "../../utils/updateProductReviewDefineMetafields";
 
 async function sendQueuedEmail(jobData) {
@@ -155,6 +156,7 @@ const bullmqService = {
   adminConfirmationEmailSend: adminConfirmationEmailSend,
   updateDefaultSettings: updateDefaultSettings,
   postReviewOrderMetafieldSync: postReviewOrderMetafieldSync,
+  processOrderWebhook: processOrderWebhook,
 };
 
 export default bullmqService;

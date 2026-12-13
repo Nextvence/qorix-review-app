@@ -1,34 +1,5 @@
-import {
-  getReviewedProductIdsForOrder,
-  upsertOrderWithLineItems,
-} from "../services/orders.server.js";
-import { authenticate, unauthenticated } from "../shopify.server";
-import { formatOrder } from "../utils/formatOrder.js";
-import { getStoreData } from "../utils/getStoreData";
-import { normalizeShopifyId } from "../utils/shopifyGid.js";
+import { queueOrderWebhook } from "../services/orderWebhooks.server.js";
 
-export const action = async ({ request }) => {
-  const { topic, shop, payload } = await authenticate.webhook(request);
-
-  if (topic !== "ORDERS_CREATE") {
-    return new Response(null, { status: 200 });
-  }
-
-  const formattedOrder = formatOrder(payload);
-  const { admin } = await unauthenticated.admin(shop);
-  const { id: storeId } = await getStoreData(admin);
-
-  const reviewedProductIds = await getReviewedProductIdsForOrder({
-    storeId,
-    orderId: formattedOrder.orderId,
-  });
-
-  formattedOrder.products = formattedOrder.products.map((item) => ({
-    ...item,
-    isReviewed: reviewedProductIds.has(normalizeShopifyId(item.productId)),
-  }));
-
-  await upsertOrderWithLineItems({ formattedOrder, storeId });
-
-  return Response.json(formattedOrder);
-};
+// Processing runs in the BullMQ worker: see processOrderWebhook.
+export const action = ({ request }) =>
+  queueOrderWebhook(request, "ORDERS_CREATE");
