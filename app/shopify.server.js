@@ -2,7 +2,6 @@ import "@shopify/shopify-app-react-router/adapters/node";
 import {
   ApiVersion,
   AppDistribution,
-  DeliveryMethod,
   shopifyApp,
 } from "@shopify/shopify-app-react-router/server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
@@ -45,20 +44,7 @@ const shopify = shopifyApp({
   authPathPrefix: "/auth",
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
-  webhooks: {
-    ORDERS_CREATE: {
-      deliveryMethod: DeliveryMethod.Http,
-      callbackUrl: "/webhooks/orders/create",
-    },
-    ORDERS_UPDATED: {
-      deliveryMethod: DeliveryMethod.Http,
-      callbackUrl: "/webhooks/orders/updated",
-    },
-    ORDERS_CANCELLED: {
-      deliveryMethod: DeliveryMethod.Http,
-      callbackUrl: "/webhooks/orders/cancelled",
-    },
-  },
+  
   future: {
     expiringOfflineAccessTokens: true,
   },
@@ -68,7 +54,11 @@ const shopify = shopifyApp({
   hooks: {
     afterAuth: async ({ session, admin }) => {
       try {
-        shopify.registerWebhooks({ session });
+        await shopify
+          .registerWebhooks({ session })
+          .catch((error) =>
+            console.error("Failed to clean up shop webhooks:", error),
+          );
         const adminApiUrl = `https://${session.shop}/admin/api/2026-04/graphql.json`;
 
         const response = await fetch(adminApiUrl, {

@@ -34,6 +34,11 @@ const reviewWorker = new Worker(
         await bullmqService.postReviewOrderMetafieldSync(job.data);
 
         break;
+      case "PROCESS_ORDER_WEBHOOK":
+        // job.data holds the full order (customer details): log the topic only.
+        console.log("worker is working", job.data.topic, job.data.shop);
+        await bullmqService.processOrderWebhook(job.data);
+        break;
 
       default:
         throw new Error(`Unknown job name: ${job.name}`);

@@ -7,12 +7,20 @@ export function createQueue(name) {
   });
 }
 
-export async function addJobInQueue(queue, jobName, data, delay, jobId) {
+export async function addJobInQueue(
+  queue,
+  jobName,
+  data,
+  delay,
+  jobId,
+  extraOptions = {},
+) {
   const options = {
     delay: delay,
     attempts: 3,
     removeOnComplete: true,
     removeOnFail: false,
+    ...extraOptions,
   };
   if (jobId) {
     options.jobId = jobId.replace(/:/g, "_");

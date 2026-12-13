@@ -98,7 +98,7 @@ export async function action({ request }) {
       update: emailSettingsData,
     });
 
-    console.log("[store settings]: savedEmailSettings", savedEmailSettings);
+    // console.log("[store settings]: savedEmailSettings", savedEmailSettings);
 
     return {
       ok: true,
